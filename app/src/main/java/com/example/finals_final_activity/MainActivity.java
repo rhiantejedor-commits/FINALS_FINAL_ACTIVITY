@@ -29,6 +29,7 @@ public class MainActivity extends AppCompatActivity {
     private ListView listViewEntries;
 
     private DatabaseReference databaseReference;
+    private ValueEventListener valueEventListener;
     private List<Map<String, String>> entryList;
     private SimpleAdapter adapter;
 
@@ -54,13 +55,18 @@ public class MainActivity extends AppCompatActivity {
                 new int[]{android.R.id.text1, android.R.id.text2}
         );
         listViewEntries.setAdapter(adapter);
+
         btnSave.setOnClickListener(v -> saveEntryToFirebase());
-        btnLoad.setOnClickListener(v -> loadEntriesFromFirebase());
+        btnLoad.setOnClickListener(v -> Toast.makeText(this, "Real-time sync is active.", Toast.LENGTH_SHORT).show());
+
+        // Start listening for real-time changes automatically
+        listenForRealtimeUpdates();
     }
 
     private void saveEntryToFirebase() {
         String title = etTitle.getText().toString().trim();
         String description = etDescription.getText().toString().trim();
+
         if (TextUtils.isEmpty(title) || TextUtils.isEmpty(description)) {
             Toast.makeText(this, "Please fill in both fields.", Toast.LENGTH_SHORT).show();
             return;
@@ -83,36 +89,39 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void loadEntriesFromFirebase() {
-        databaseReference.addListenerForSingleValueEvent(new ValueEventListener() {
+    private void listenForRealtimeUpdates() {
+        valueEventListener = databaseReference.addValueEventListener(new ValueEventListener() {
             @Override
             public void onDataChange(@NonNull DataSnapshot snapshot) {
                 entryList.clear();
 
-                if (!snapshot.exists() || snapshot.getChildrenCount() == 0) {
-                    adapter.notifyDataSetChanged();
-                    Toast.makeText(MainActivity.this, "No saved records found.", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-
-                for (DataSnapshot itemSnapshot : snapshot.getChildren()) {
-                    Entry entry = itemSnapshot.getValue(Entry.class);
-                    if (entry != null) {
-                        Map<String, String> row = new HashMap<>();
-                        row.put("title", entry.getTitle());
-                        row.put("description", entry.getDescription());
-                        entryList.add(row);
+                if (snapshot.exists() && snapshot.getChildrenCount() > 0) {
+                    for (DataSnapshot itemSnapshot : snapshot.getChildren()) {
+                        Entry entry = itemSnapshot.getValue(Entry.class);
+                        if (entry != null) {
+                            Map<String, String> row = new HashMap<>();
+                            row.put("title", entry.getTitle());
+                            row.put("description", entry.getDescription());
+                            entryList.add(row);
+                        }
                     }
                 }
 
                 adapter.notifyDataSetChanged();
-                Toast.makeText(MainActivity.this, "Entries loaded.", Toast.LENGTH_SHORT).show();
             }
 
             @Override
             public void onCancelled(@NonNull DatabaseError error) {
-                Toast.makeText(MainActivity.this, "Error loading entries: " + error.getMessage(), Toast.LENGTH_SHORT).show();
+                Toast.makeText(MainActivity.this, "Real-time error: " + error.getMessage(), Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (databaseReference != null && valueEventListener != null) {
+            databaseReference.removeEventListener(valueEventListener);
+        }
     }
 }
