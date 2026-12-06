@@ -9,12 +9,15 @@ import android.widget.ListView;
 import android.widget.SimpleAdapter;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
-import com.google.firebase.firestore.DocumentSnapshot;
-import com.google.firebase.firestore.FirebaseFirestore;
-import com.google.firebase.firestore.ListenerRegistration;
+import com.google.firebase.database.DataSnapshot;
+import com.google.firebase.database.DatabaseError;
+import com.google.firebase.database.DatabaseReference;
+import com.google.firebase.database.FirebaseDatabase;
+import com.google.firebase.database.ValueEventListener;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -23,14 +26,15 @@ import java.util.Map;
 
 public class MainActivity extends AppCompatActivity {
 
-    private static final String TAG = "FirestoreSave";
+    private static final String TAG = "FirebaseSync";
 
     private EditText etTitle, etDescription;
     private Button btnSave, btnLoad;
     private ListView listViewEntries;
 
-    private FirebaseFirestore db;
-    private ListenerRegistration firestoreListener;
+    private DatabaseReference rtdbReference;
+    private ValueEventListener rtdbListener;
+
     private List<Entry> entryObjectsList;
     private List<Map<String, String>> entryMapList;
     private SimpleAdapter adapter;
@@ -46,7 +50,7 @@ public class MainActivity extends AppCompatActivity {
         btnLoad = findViewById(R.id.btnLoad);
         listViewEntries = findViewById(R.id.listViewEntries);
 
-        db = FirebaseFirestore.getInstance();
+        rtdbReference = FirebaseDatabase.getInstance().getReference("entries");
 
         entryObjectsList = new ArrayList<>();
         entryMapList = new ArrayList<>();
@@ -60,12 +64,12 @@ public class MainActivity extends AppCompatActivity {
         listViewEntries.setAdapter(adapter);
 
         btnSave.setOnClickListener(v -> saveEntry());
-        btnLoad.setOnClickListener(v -> Toast.makeText(this, "Real-time Firestore monitoring is active.", Toast.LENGTH_SHORT).show());
+        btnLoad.setOnClickListener(v -> loadEntriesManual());
 
         listViewEntries.setOnItemClickListener((parent, view, position, id) -> showEntryOptionsDialog(position));
 
-        // Start listening to Firestore real-time snapshot updates
-        listenToFirestoreRealtime();
+        // Start listening to Realtime Database in real time
+        listenToRealtimeDatabase();
     }
 
     private void saveEntry() {
@@ -77,11 +81,11 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
-        DataInput.saveEntryToFirestore(
+        DataInput.saveEntry(
                 title,
                 description,
-                docRef -> {
-                    Toast.makeText(MainActivity.this, "Entry saved to Firestore!", Toast.LENGTH_SHORT).show();
+                unused -> {
+                    Toast.makeText(MainActivity.this, "Entry saved successfully!", Toast.LENGTH_SHORT).show();
                     etTitle.setText("");
                     etDescription.setText("");
                 },
@@ -89,38 +93,79 @@ public class MainActivity extends AppCompatActivity {
         );
     }
 
-    private void listenToFirestoreRealtime() {
-        firestoreListener = db.collection("entries")
-                .addSnapshotListener((value, error) -> {
-                    if (error != null) {
-                        Log.e(TAG, "Firestore snapshot listener failed", error);
-                        Toast.makeText(MainActivity.this, "Firestore error: " + error.getMessage(), Toast.LENGTH_SHORT).show();
-                        return;
-                    }
+    private void listenToRealtimeDatabase() {
+        rtdbListener = new ValueEventListener() {
+            @Override
+            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                entryObjectsList.clear();
+                entryMapList.clear();
 
-                    entryObjectsList.clear();
-                    entryMapList.clear();
-
-                    if (value != null && !value.isEmpty()) {
-                        for (DocumentSnapshot doc : value.getDocuments()) {
-                            Entry entry = doc.toObject(Entry.class);
-                            if (entry != null) {
-                                if (entry.getId() == null || entry.getId().isEmpty()) {
-                                    entry.setId(doc.getId());
-                                }
-                                entryObjectsList.add(entry);
-
-                                Map<String, String> row = new HashMap<>();
-                                row.put("title", entry.getTitle());
-                                row.put("description", entry.getDescription());
-                                entryMapList.add(row);
+                if (snapshot.exists() && snapshot.getChildrenCount() > 0) {
+                    for (DataSnapshot itemSnapshot : snapshot.getChildren()) {
+                        Entry entry = itemSnapshot.getValue(Entry.class);
+                        if (entry != null) {
+                            if (entry.getId() == null || entry.getId().isEmpty()) {
+                                entry.setId(itemSnapshot.getKey());
                             }
+                            entryObjectsList.add(entry);
+
+                            Map<String, String> row = new HashMap<>();
+                            row.put("title", entry.getTitle() != null ? entry.getTitle() : "");
+                            row.put("description", entry.getDescription() != null ? entry.getDescription() : "");
+                            entryMapList.add(row);
                         }
                     }
+                }
 
-                    adapter.notifyDataSetChanged();
-                    Log.d(TAG, "Real-time Firestore sync updated. Total entries: " + entryObjectsList.size());
-                });
+                adapter.notifyDataSetChanged();
+                Log.d(TAG, "Realtime Database sync updated. Total entries: " + entryObjectsList.size());
+            }
+
+            @Override
+            public void onCancelled(@NonNull DatabaseError error) {
+                Log.e(TAG, "Realtime Database listener cancelled: " + error.getMessage(), error.toException());
+                Toast.makeText(MainActivity.this, "Database Error: " + error.getMessage(), Toast.LENGTH_SHORT).show();
+            }
+        };
+
+        rtdbReference.addValueEventListener(rtdbListener);
+    }
+
+    private void loadEntriesManual() {
+        rtdbReference.addListenerForSingleValueEvent(new ValueEventListener() {
+            @Override
+            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                entryObjectsList.clear();
+                entryMapList.clear();
+
+                if (snapshot.exists() && snapshot.getChildrenCount() > 0) {
+                    for (DataSnapshot itemSnapshot : snapshot.getChildren()) {
+                        Entry entry = itemSnapshot.getValue(Entry.class);
+                        if (entry != null) {
+                            if (entry.getId() == null || entry.getId().isEmpty()) {
+                                entry.setId(itemSnapshot.getKey());
+                            }
+                            entryObjectsList.add(entry);
+
+                            Map<String, String> row = new HashMap<>();
+                            row.put("title", entry.getTitle() != null ? entry.getTitle() : "");
+                            row.put("description", entry.getDescription() != null ? entry.getDescription() : "");
+                            entryMapList.add(row);
+                        }
+                    }
+                    Toast.makeText(MainActivity.this, "Loaded " + entryObjectsList.size() + " entries.", Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(MainActivity.this, "No saved entries found.", Toast.LENGTH_SHORT).show();
+                }
+
+                adapter.notifyDataSetChanged();
+            }
+
+            @Override
+            public void onCancelled(@NonNull DatabaseError error) {
+                Toast.makeText(MainActivity.this, "Load failed: " + error.getMessage(), Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     private void showEntryOptionsDialog(int position) {
@@ -169,11 +214,11 @@ public class MainActivity extends AppCompatActivity {
                 return;
             }
 
-            DataInput.updateEntryInFirestore(
+            DataInput.updateEntry(
                     entry.getId(),
                     newTitle,
                     newDesc,
-                    unused -> Toast.makeText(MainActivity.this, "Entry updated in Firestore!", Toast.LENGTH_SHORT).show(),
+                    unused -> Toast.makeText(MainActivity.this, "Entry updated successfully!", Toast.LENGTH_SHORT).show(),
                     e -> Toast.makeText(MainActivity.this, "Failed to update: " + e.getMessage(), Toast.LENGTH_SHORT).show()
             );
         });
@@ -183,9 +228,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void deleteEntry(Entry entry) {
-        DataInput.deleteEntryFromFirestore(
+        DataInput.deleteEntry(
                 entry.getId(),
-                unused -> Toast.makeText(MainActivity.this, "Entry deleted from Firestore!", Toast.LENGTH_SHORT).show(),
+                unused -> Toast.makeText(MainActivity.this, "Entry deleted successfully!", Toast.LENGTH_SHORT).show(),
                 e -> Toast.makeText(MainActivity.this, "Failed to delete: " + e.getMessage(), Toast.LENGTH_SHORT).show()
         );
     }
@@ -193,8 +238,8 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (firestoreListener != null) {
-            firestoreListener.remove();
+        if (rtdbReference != null && rtdbListener != null) {
+            rtdbReference.removeEventListener(rtdbListener);
         }
     }
 }
